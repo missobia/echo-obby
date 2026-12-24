@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+html,body{margin:0;height:100%;background:#111;overflow:hidden;touch-action:none;user-select:none}
+canvas{width:100%;height:100%;object-fit:contain}
+button{position:fixed;bottom:16px;width:80px;height:80px;border-radius:40px;border:0;font-size:30px;background:#fff5;color:#fff;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="450"></canvas>
+<button id="l" style="left:16px">◀</button>
+<button id="r" style="left:112px">▶</button>
+<button id="j" style="right:16px">▲</button>
+<script>
+const g = document.getElementById('c').getContext('2d');
+const keys = {};
+for (const id of ['l','r','j']) {
+  const b = document.getElementById(id);
+  b.onpointerdown = () => keys[id] = true;
+  b.onpointerup = b.onpointercancel = b.onpointerleave = () => keys[id] = false;
+}
+const solids = [{x:0,y:400,w:800,h:50},{x:520,y:270,w:280,h:130}];
+const spikes = {x:460,y:384,w:60,h:16};
+const flag = {x:730,y:220,w:30,h:50};
+let ghosts = [], path, p, t, won = false;
+function start(){ p={x:40,y:360,w:30,h:40,vy:0,ground:false}; path=[]; t=0; }
+function hit(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
+function ghostAt(rec){ return rec[Math.min(t,rec.length-1)]; }
+function update(){
+  if (won) { if (keys.j) { won=false; ghosts=[]; keys.j=false; start(); } return; }
+  const dx = (keys.r?4:0) - (keys.l?4:0);
+  p.x = Math.max(0, Math.min(770, p.x+dx));
+  for (const s of solids) if (hit(p,s)) p.x = dx>0 ? s.x-p.w : s.x+s.w;
+  if (keys.j && p.ground) p.vy = -11.5;
+  p.vy += 0.6;
+  const feet = p.y+p.h;
+  p.y += p.vy;
+  p.ground = false;
+  for (const s of solids) if (hit(p,s)) {
+    if (p.vy>0) { p.y=s.y-p.h; p.ground=true; } else p.y=s.y+s.h;
+    p.vy = 0;
+  }
+  for (const rec of ghosts) {
+    const q = ghostAt(rec);
+    if (p.vy>0 && feet<=q.y+4 && p.y+p.h>=q.y && p.x<q.x+30 && p.x+30>q.x) {
+      p.y=q.y-p.h; p.vy=0; p.ground=true;
+    }
+  }
+  path.push({x:p.x,y:p.y});
+  t++;
+  if (hit(p,spikes)) { ghosts.push(path); if (ghosts.length>3) ghosts.shift(); start(); }
+  else if (hit(p,flag)) won = true;
+}
+function box(o,color){ g.fillStyle=color; g.fillRect(o.x,o.y,o.w||30,o.h||40); }
+function draw(){
+  box({x:0,y:0,w:800,h:450},'#1b1f3a');
+  solids.forEach(s=>box(s,'#5a6acf'));
+  g.fillStyle='#ff4d4d';
+  for (let x=spikes.x; x<spikes.x+spikes.w; x+=15) {
+    g.beginPath(); g.moveTo(x,400); g.lineTo(x+7,384); g.lineTo(x+15,400); g.fill();
+  }
+  box(flag,'#4dff88');
+  ghosts.forEach(rec=>box(ghostAt(rec),'rgba(255,255,255,0.4)'));
+  box(p,'#ffd23f');
+  g.fillStyle='#fff'; g.font='20px sans-serif';
+  g.fillText(won ? 'You win! Press ▲ to play again' : 'Ghosts: '+ghosts.length+'/3',20,30);
+}
+let last = 0, extra = 0;
+function loop(now){
+  extra += Math.min(now-last,100); last = now;
+  while (extra>=16.6) { update(); extra-=16.6; }
+  draw();
+  requestAnimationFrame(loop);
+}
+start();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

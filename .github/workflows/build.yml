@@ -6,6 +6,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: curl -fL -o app/src/main/assets/three.min.js https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

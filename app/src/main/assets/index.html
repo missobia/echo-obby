@@ -3,75 +3,137 @@
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <style>
-html,body{margin:0;height:100%;background:#111;overflow:hidden;touch-action:none;user-select:none}
-canvas{width:100%;height:100%;object-fit:contain}
-button{position:fixed;bottom:16px;width:80px;height:80px;border-radius:40px;border:0;font-size:30px;background:#fff5;color:#fff;touch-action:none}
+html,body{margin:0;height:100%;overflow:hidden;touch-action:none;user-select:none;font-family:sans-serif}
+canvas{display:block;touch-action:none}
+div{position:fixed;touch-action:none;color:#fff}
+#stick{left:24px;bottom:24px;width:120px;height:120px;border-radius:60px;background:#fff4}
+#knob{left:35px;top:35px;width:50px;height:50px;border-radius:25px;background:#fffb;pointer-events:none}
+#jump{right:30px;bottom:40px;width:90px;height:90px;border-radius:45px;background:#fff5;font-size:34px;line-height:90px;text-align:center}
+#msg{left:16px;top:12px;font-size:18px;text-shadow:0 0 4px #000;pointer-events:none}
 </style>
 </head>
 <body>
-<canvas id="c" width="800" height="450"></canvas>
-<button id="l" style="left:16px">◀</button>
-<button id="r" style="left:112px">▶</button>
-<button id="j" style="right:16px">▲</button>
+<div id="stick"><div id="knob"></div></div>
+<div id="jump">▲</div>
+<div id="msg"></div>
+<script src="three.min.js"></script>
 <script>
-const g = document.getElementById('c').getContext('2d');
-const keys = {};
-for (const id of ['l','r','j']) {
-  const b = document.getElementById(id);
-  b.onpointerdown = () => keys[id] = true;
-  b.onpointerup = b.onpointercancel = b.onpointerleave = () => keys[id] = false;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+const cam = new THREE.PerspectiveCamera(65, innerWidth/innerHeight, 0.1, 200);
+const view = new THREE.WebGLRenderer({antialias:true});
+view.setSize(innerWidth, innerHeight);
+document.body.appendChild(view.domElement);
+addEventListener('resize', () => {
+  cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix();
+  view.setSize(innerWidth, innerHeight);
+});
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1));
+const sun = new THREE.DirectionalLight(0xffffff, 0.5);
+sun.position.set(5,10,3); scene.add(sun);
+
+function box(w,h,d,color,x,y,z,opacity){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+    new THREE.MeshLambertMaterial({color, transparent:!!opacity, opacity:opacity||1}));
+  m.position.set(x,y,z); scene.add(m); return m;
 }
-const solids = [{x:0,y:400,w:800,h:50},{x:520,y:270,w:280,h:130}];
-const spikes = {x:460,y:384,w:60,h:16};
-const flag = {x:730,y:220,w:30,h:50};
-let ghosts = [], path, p, t, won = false;
-function start(){ p={x:40,y:360,w:30,h:40,vy:0,ground:false}; path=[]; t=0; }
-function hit(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
-function ghostAt(rec){ return rec[Math.min(t,rec.length-1)]; }
+const solids = [];
+function platform(x,z,w,d,top,h,color){
+  box(w,h,d,color,x,top-h/2,z);
+  solids.push({x1:x-w/2,x2:x+w/2,z1:z-d/2,z2:z+d/2,top,bottom:top-h});
+}
+platform(0,0,8,8,0,1,0x4caf50);
+platform(0,-8,4,4,0,1,0x5a6acf);
+platform(3,-15,4,4,0,1,0x9c5acf);
+platform(0,-25,8,10,0,1,0x5a6acf);
+platform(0,-34,8,8,3.2,3.2,0xcf8a5a);
+box(8,0.1,2,0xff2222,0,0.05,-29);
+box(200,1,200,0xff6a00,0,-7,-20);
+box(0.2,3,0.2,0xffffff,0,4.7,-36);
+box(1.5,1,0.1,0x00e676,0.8,5.7,-36);
+
+function person(color,opacity){
+  const g = new THREE.Group();
+  const parts = [[0.8,0.7,0.5,color,0,0.85],[0.6,0.5,0.6,0xffd9b3,0,1.35],
+    [0.3,0.5,0.4,0x333366,-0.22,0.25],[0.3,0.5,0.4,0x333366,0.22,0.25]];
+  for (const [w,h,d,c,x,y] of parts) g.add(box(w,h,d,c,x,y,0,opacity));
+  scene.add(g); return g;
+}
+const me = person(0xffd23f);
+let p, path, t, yaw = 0, won = false, ghosts = [];
+function start(){
+  p = {x:0,y:0,z:2,vy:0,ground:true}; path = []; t = 0; yaw = 0;
+}
+function die(){
+  ghosts.push({path, body:person(0xffffff,0.45)});
+  if (ghosts.length > 3) scene.remove(ghosts.shift().body);
+  start();
+}
+
+let jx = 0, jy = 0, jumping = false, stickId = null, lookId = null, lastX = 0;
+const stick = document.getElementById('stick'), knob = document.getElementById('knob');
+function moveStick(e){
+  const r = stick.getBoundingClientRect();
+  let x = (e.clientX-r.left-60)/45, y = (e.clientY-r.top-60)/45;
+  const len = Math.max(1, Math.hypot(x,y));
+  jx = x/len; jy = y/len;
+  knob.style.left = 35+jx*35+'px'; knob.style.top = 35+jy*35+'px';
+}
+stick.onpointerdown = e => { stickId = e.pointerId; stick.setPointerCapture(stickId); moveStick(e); };
+stick.onpointermove = e => { if (e.pointerId === stickId) moveStick(e); };
+stick.onpointerup = stick.onpointercancel = () => {
+  stickId = null; jx = jy = 0; knob.style.left = knob.style.top = '35px';
+};
+document.getElementById('jump').onpointerdown = () => jumping = true;
+const screen3d = view.domElement;
+screen3d.onpointerdown = e => { lookId = e.pointerId; lastX = e.clientX; };
+screen3d.onpointermove = e => {
+  if (e.pointerId === lookId) { yaw -= (e.clientX-lastX)*0.008; lastX = e.clientX; }
+};
+screen3d.onpointerup = screen3d.onpointercancel = () => lookId = null;
+
+const R = 0.4, H = 1.6, dt = 1/60;
+const over = s => p.x+R > s.x1 && p.x-R < s.x2 && p.z+R > s.z1 && p.z-R < s.z2;
+const blocked = () => solids.some(s => over(s) && p.y < s.top-0.01 && p.y+H > s.bottom);
 function update(){
-  if (won) { if (keys.j) { won=false; ghosts=[]; keys.j=false; start(); } return; }
-  const dx = (keys.r?4:0) - (keys.l?4:0);
-  p.x = Math.max(0, Math.min(770, p.x+dx));
-  for (const s of solids) if (hit(p,s)) p.x = dx>0 ? s.x-p.w : s.x+s.w;
-  if (keys.j && p.ground) p.vy = -11.5;
-  p.vy += 0.6;
-  const feet = p.y+p.h;
-  p.y += p.vy;
-  p.ground = false;
-  for (const s of solids) if (hit(p,s)) {
-    if (p.vy>0) { p.y=s.y-p.h; p.ground=true; } else p.y=s.y+s.h;
-    p.vy = 0;
+  if (won) {
+    if (jumping) { won = false; ghosts.forEach(g => scene.remove(g.body)); ghosts = []; start(); }
+    jumping = false; return;
   }
-  for (const rec of ghosts) {
-    const q = ghostAt(rec);
-    if (p.vy>0 && feet<=q.y+4 && p.y+p.h>=q.y && p.x<q.x+30 && p.x+30>q.x) {
-      p.y=q.y-p.h; p.vy=0; p.ground=true;
-    }
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  const dx = (c*jx + s*jy)*7*dt, dz = (-s*jx + c*jy)*7*dt;
+  const ox = p.x; p.x += dx; if (blocked()) p.x = ox;
+  const oz = p.z; p.z += dz; if (blocked()) p.z = oz;
+  if (dx || dz) me.rotation.y = Math.atan2(dx,dz);
+  if (jumping && p.ground) p.vy = 10;
+  jumping = false;
+  const old = p.y;
+  p.vy -= 24*dt; p.y += p.vy*dt; p.ground = false;
+  const land = top => {
+    if (p.vy <= 0 && old >= top-0.05 && p.y <= top) { p.y = top; p.vy = 0; p.ground = true; }
+  };
+  solids.forEach(b => { if (over(b)) land(b.top); });
+  for (const g of ghosts) {
+    const q = g.path[Math.min(t, g.path.length-1)];
+    g.body.position.set(q.x,q.y,q.z);
+    if (Math.abs(p.x-q.x) < 0.9 && Math.abs(p.z-q.z) < 0.9) land(q.y+H);
   }
-  path.push({x:p.x,y:p.y});
-  t++;
-  if (hit(p,spikes)) { ghosts.push(path); if (ghosts.length>3) ghosts.shift(); start(); }
-  else if (hit(p,flag)) won = true;
+  path.push({x:p.x,y:p.y,z:p.z}); t++;
+  const onRed = p.y < 0.1 && p.y > -0.5 && p.z > -30 && p.z < -28 && Math.abs(p.x) < 4;
+  if (onRed || p.y < -6) die();
+  else if (p.y > 3 && Math.hypot(p.x, p.z+36) < 1.5) won = true;
 }
-function box(o,color){ g.fillStyle=color; g.fillRect(o.x,o.y,o.w||30,o.h||40); }
-function draw(){
-  box({x:0,y:0,w:800,h:450},'#1b1f3a');
-  solids.forEach(s=>box(s,'#5a6acf'));
-  g.fillStyle='#ff4d4d';
-  for (let x=spikes.x; x<spikes.x+spikes.w; x+=15) {
-    g.beginPath(); g.moveTo(x,400); g.lineTo(x+7,384); g.lineTo(x+15,400); g.fill();
-  }
-  box(flag,'#4dff88');
-  ghosts.forEach(rec=>box(ghostAt(rec),'rgba(255,255,255,0.4)'));
-  box(p,'#ffd23f');
-  g.fillStyle='#fff'; g.font='20px sans-serif';
-  g.fillText(won ? 'You win! Press ▲ to play again' : 'Ghosts: '+ghosts.length+'/3',20,30);
-}
+
 let last = 0, extra = 0;
 function loop(now){
-  extra += Math.min(now-last,100); last = now;
-  while (extra>=16.6) { update(); extra-=16.6; }
-  draw();
+  extra += Math.min((now-last)/1000, 0.1); last = now;
+  while (extra >= dt) { update(); extra -= dt; }
+  me.position.set(p.x,p.y,p.z);
+  cam.position.set(p.x+Math.sin(yaw)*8, p.y+5, p.z+Math.cos(yaw)*8);
+  cam.lookAt(p.x, p.y+1, p.z);
+  document.getElementById('msg').textContent =
+    won ? 'You win! Press ▲ to play again' : 'Ghosts: '+ghosts.length+'/3';
+  view.render(scene, cam);
   requestAnimationFrame(loop);
 }
 start();
